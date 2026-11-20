@@ -82,7 +82,7 @@ class DPOConfig(_BaseConfig):
         loss_type (`list[str]`, *optional*, defaults to `["sigmoid"]`):
             Type of loss to use. Possible values are: `'sigmoid'`, `'hinge'`, `'ipo'`, `'exo_pair'`, `'nca_pair'`,
             `'robust'`, `'bco_pair'`, `'sppo_hard'`, `'aot'`, `'aot_unpaired'`, `'apo_zero'`, `'apo_down'`,
-            `'discopop'`, `'sft'`, `'sigmoid_norm'`, `'udpo'`. If multiple loss types are provided, they will be
+            `'discopop'`, `'sft'`, `'sigmoid_norm'`, `'udpo'`, `'p2o'`. If multiple loss types are provided, they will be
             combined using the weights specified in `loss_weights`.
         loss_weights (`list[float]`, *optional*):
             List of loss weights for multi-loss combinations. Used when combining multiple loss types. Example: `[0.8,
@@ -106,6 +106,10 @@ class DPOConfig(_BaseConfig):
             recommended by the Robust DPO paper is 0.1. UDPO uses it to set a = ε / (1 - ε), and the UDPO paper
             recommends a = 0.8, that is ε = 4/9. In EXO, it corresponds to the ε label smoothing parameter, for which
             the paper recommends a typical value of 1e-3.
+        p2o_epsilon (`float`, *optional*, defaults to `0.15`):
+            Clip radius ε for the `'p2o'` (Proximal Preference Optimization) loss. The per-sequence importance ratio
+            ρ = π_θ/π_ref is clipped to [1 - ε, 1 + ε] and the pessimistic (min) of the clipped and unclipped margin
+            is used, PPO-style. Only used when `loss_type` includes `'p2o'`.
         beta (`float`, *optional*, defaults to `0.1`):
             Parameter controlling the deviation from the reference model. Higher β means less deviation from the
             reference model. For the IPO loss (`loss_type='ipo'`), this value is the regularization parameter denoted
@@ -248,7 +252,7 @@ class DPOConfig(_BaseConfig):
         metadata={
             "help": "Type of loss to use. Possible values are: `'sigmoid'`, `'hinge'`, `'ipo'`, `'exo_pair'`, "
             "`'nca_pair'`, `'robust'`, `'bco_pair'`, `'sppo_hard'`, `'aot'`, `'aot_unpaired'`, `'apo_zero'`, "
-            "`'apo_down'`, `'discopop'`, `'sft'`, `'sigmoid_norm'`, `'udpo'`. If multiple loss types are provided, "
+            "`'apo_down'`, `'discopop'`, `'sft'`, `'sigmoid_norm'`, `'udpo'`, `'p2o'`. If multiple loss types are provided, "
             "they will be combined using the weights specified in `loss_weights`.",
         },
     )
@@ -294,6 +298,14 @@ class DPOConfig(_BaseConfig):
             "value recommended by the Robust DPO paper is 0.1. UDPO uses it to set a = ε / (1 - ε), and the UDPO paper "
             "recommends a = 0.8, that is ε = 4/9. In EXO, it corresponds to the ε label smoothing parameter, for which "
             "the paper recommends a typical value of 1e-3."
+        },
+    )
+    p2o_epsilon: float = field(
+        default=0.15,
+        metadata={
+            "help": "Clip radius ε for the `'p2o'` (Proximal Preference Optimization) loss. The per-sequence "
+            "importance ratio ρ = π_θ/π_ref is clipped to [1 - ε, 1 + ε] and the pessimistic (min) of the "
+            "clipped and unclipped margin is used, PPO-style. The paper recommends 0.15."
         },
     )
     beta: float = field(

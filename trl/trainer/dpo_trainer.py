@@ -861,6 +861,7 @@ class DPOTrainer(_BaseTrainer):
 
         # Training arguments
         self.beta = args.beta
+        self.p2o_epsilon = args.p2o_epsilon
         self.precompute_ref_logps = args.precompute_ref_log_probs
         self.loss_types = args.loss_type  # args.loss_type is already a list
         self.loss_weights = args.loss_weights or [1.0] * len(self.loss_types)
@@ -1599,11 +1600,33 @@ class DPOTrainer(_BaseTrainer):
                 log_prob = torch.logaddexp(F.logsigmoid(logits), torch.log(a) + F.logsigmoid(-logits))
                 per_sequence_loss = -alpha * log_prob
 
+            elif loss_type == "p2o":
+                # Proximal Preference Optimization (https://huggingface.co/papers/2611.10785), Eqs. 5-9.
+                # Implicit reward h = β·log(π_θ/π_ref); importance ratio ρ = π_θ/π_old. This loss_type is the
+                # bounded single-pass instantiation with π_old = π_ref (the paper's K=1 case), so ρ = exp(logratio);
+                # the full K>1 proximal-epoch resampling (π_old = epoch snapshot) is a trainer-level extension and
+                # is out of scope here. The margin is clipped PPO-style and the pessimistic (min) branch is kept:
+                #     Δ      = ρ⁺·h⁺ − ρ⁻·h⁻
+                #     Δ_clip = clip(ρ⁺, 1−ε, 1+ε)·h⁺ − clip(ρ⁻, 1−ε, 1+ε)·h⁻
+                #     loss   = −log σ(min(Δ, Δ_clip))
+                # With ρ ≡ 1 (π_θ = π_ref) this is exactly the "sigmoid" DPO loss.
+                epsilon = self.p2o_epsilon
+                h_chosen = self.beta * chosen_logratios
+                h_rejected = self.beta * rejected_logratios
+                ratio_chosen = torch.exp(chosen_logratios.clamp(max=80.0))
+                ratio_rejected = torch.exp(rejected_logratios.clamp(max=80.0))
+                delta = ratio_chosen * h_chosen - ratio_rejected * h_rejected
+                delta_clip = (
+                    ratio_chosen.clamp(1 - epsilon, 1 + epsilon) * h_chosen
+                    - ratio_rejected.clamp(1 - epsilon, 1 + epsilon) * h_rejected
+                )
+                per_sequence_loss = -F.logsigmoid(torch.minimum(delta, delta_clip))
+
             else:
                 raise ValueError(
                     f"Unknown loss type: {loss_type}. Should be one of ['sigmoid', 'hinge', 'ipo', 'exo_pair', "
                     "'nca_pair', 'robust', 'bco_pair', 'sppo_hard', 'aot', 'aot_unpaired', 'apo_zero', 'apo_down', "
-                    "'discopop', 'sft', 'sigmoid_norm', 'udpo']"
+                    "'discopop', 'sft', 'sigmoid_norm', 'udpo', 'p2o']"
                 )
 
             if self.use_weighting:

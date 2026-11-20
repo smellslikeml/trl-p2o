@@ -510,6 +510,7 @@ class TestDPOTrainer(TrlTestCase):
             "sft",
             "sigmoid_norm",
             "udpo",
+            "p2o",
         ],
     )
     def test_train_loss_types(self, loss_type):

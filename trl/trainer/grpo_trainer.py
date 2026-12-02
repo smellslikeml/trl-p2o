@@ -3172,8 +3172,12 @@ class GRPOTrainer(_BaseTrainer):
         # φ(r) ≈ (r − 1)²/2 around r = 1 (φ'(1) = 0), which makes small budgets a numerical double root in fp32,
         # so iterate in double precision and cast back. The targets are clamped in double space because κ = t·δ/p̄
         # can overflow fp32 to inf for unlikely prefixes (tiny p̄), and at either clamp limit the bounds are the
-        # degenerate (1, 1) / (0, inf) ones to within float precision.
-        targets = targets.double().clamp(min=1e-12, max=1e300)
+        # degenerate (1, 1) / (0, inf) ones to within float precision. An exactly-zero budget is the degenerate
+        # unclipped case (both roots collapse onto r = 1) and is special-cased after the solve, because the
+        # Newton iteration itself is 0/0 at s = 0.
+        targets_d = targets.double()
+        is_zero = targets_d == 0.0
+        targets = targets_d.clamp(min=1e-12, max=1e300)
         # φ(e^-(κ+2)) = e^-(κ+2) + 1 > 0 and φ(e^(log1p(κ)+2)) = (e² − 1)·κ + e² − 3 − log1p(κ) > 0: safe starts
         s_low = targets + 2.0
         s_high = torch.log1p(targets) + 2.0
@@ -3183,6 +3187,17 @@ class GRPOTrainer(_BaseTrainer):
             s_low = s_low - (inv_exp - 1.0 + s_low - targets) / (1.0 - inv_exp)
             inv_exp = torch.exp(-s_high)
             s_high = s_high - (1.0 - (1.0 + s_high + targets) * inv_exp) / (1.0 - inv_exp)
+        # Zero budgets collapse onto r = 1 (s = 0 on both branches)
+        s_low = torch.where(is_zero, torch.zeros_like(s_low), s_low)
+        s_high = torch.where(is_zero, torch.zeros_like(s_high), s_high)
+        # Clamp into the output dtype's finite range before the cast: for extreme budgets the solved |log r|
+        # can exceed fp32's max finite value, and the cast would otherwise produce ±inf. At the clamp limit
+        # exp(±finfo.max / t) under/overflows to the same degenerate bound downstream, so the clamp changes
+        # no downstream value — it only keeps the returned log-roots finite, as the edge-safety contract
+        # requires.
+        s_max = torch.finfo(dtype).max
+        s_low = s_low.clamp(max=s_max)
+        s_high = s_high.clamp(max=s_max)
         return -s_low.to(dtype), s_high.to(dtype)
 
     def _compute_loss(self, model, inputs):
